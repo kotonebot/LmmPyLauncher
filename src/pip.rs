@@ -146,8 +146,9 @@ impl Pip {
         Ok(status.code().unwrap_or(-1))
     }
 
-    /// dry-run 解析待安装包列表：`pip install --dry-run` 的 "Would install" 行
-    /// 给出全部将安装的依赖，用于计算进度总数。
+    /// dry-run 解析待安装包列表。
+    /// 在线安装读 `Would install` 行；本地 wheel / sdist 安装没有该行，
+    /// 改为累计 `Processing <wheel 路径>` 行，两者都得到待安装包总数。
     fn would_install(&self, args: &[String]) -> Result<Vec<String>, String> {
         let mut dry: Vec<String> = args.to_vec();
         dry.push("--dry-run".into());
@@ -169,9 +170,10 @@ impl Pip {
             return Err(fill(strings().analyze_fail, &[err.trim()]));
         }
         let text = String::from_utf8_lossy(&out.stdout);
+        let mut local_pkgs: Vec<String> = Vec::new();
         for line in text.lines() {
             if let Some(rest) = line.strip_prefix("Would install ") {
-                // 条目形如 "PySide6-6.12.0"（空格分隔；旧版 pip 用 ", "，一并兼容），
+                // 在线安装：条目形如 "PySide6-6.12.0"（空格分隔，逗号一并兼容），
                 // 从最后一个 '-' 切掉版本号
                 let pkgs = rest
                     .split(|c| c == ' ' || c == ',')
@@ -185,8 +187,15 @@ impl Pip {
                     .collect();
                 return Ok(pkgs);
             }
+            // 本地安装：无 "Would install"，每个 wheel/sdist 一行 `Processing <路径>`
+            if let Some(name) = package_from_processing_line(line) {
+                local_pkgs.push(name);
+            }
         }
-        // "Would install" 缺失 = 无需安装任何包
+        if !local_pkgs.is_empty() {
+            return Ok(local_pkgs);
+        }
+        // 两种行都缺失 = 无需安装任何包
         Ok(vec![])
     }
 
@@ -419,12 +428,20 @@ fn track_progress(
     let current;
     let mut phase = "download";
     if let Some(name) = line.strip_prefix("Collecting ") {
-        // 去掉可能的上级依赖标注（"X (from Y)"），只留包名本身
+        // 在线安装：去掉可能的上级依赖标注（"X (from Y)"），只留包名本身
         let name = name.split(" (from").next().unwrap_or(name).trim();
         // 归一化（PEP 503）：忽略大小写与 -/_ 差异后去重计数
         let norm = normalize_pkg(name);
         if state.done.insert(norm) {
             current = name.to_string();
+        } else {
+            return;
+        }
+    } else if let Some(name) = package_from_processing_line(line) {
+        // 本地安装：pip 只输出 `Processing <wheel 路径>`，同样计入已完成包数
+        let norm = normalize_pkg(&name);
+        if state.done.insert(norm) {
+            current = name;
         } else {
             return;
         }
@@ -453,8 +470,51 @@ fn track_progress(
     }
 }
 
+/// 从 pip 的 `Processing <path> (from ...)` 行提取包名。
+/// 本地 wheel / sdist 安装不输出 `Collecting`，只输出 `Processing`，两条统计路径都要用。
+fn package_from_processing_line(line: &str) -> Option<String> {
+    let rest = line.strip_prefix("Processing ")?;
+    let path_part = rest.split(" (from").next()?.trim();
+    let file_name = std::path::Path::new(path_part).file_name()?.to_str()?;
+    Some(
+        crate::parse_pkg_file_name(file_name)
+            .map(|(name, _)| name)
+            .unwrap_or_else(|| file_name.to_string()),
+    )
+}
+
 /// PEP 503 名称归一化：小写、_ 归一为 -、去掉 extras（name[extra]）
 fn normalize_pkg(name: &str) -> String {
     let base = name.split('[').next().unwrap_or(name);
     base.trim().to_lowercase().replace('_', "-")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::package_from_processing_line;
+
+    #[test]
+    fn parse_processing_line_wheel() {
+        assert_eq!(
+            package_from_processing_line(
+                "Processing .\\wheels\\ichikas_auto_assistant-26.11.4-py3-none-any.whl"
+            ),
+            Some("ichikas_auto_assistant".to_string())
+        );
+        assert_eq!(
+            package_from_processing_line(
+                "Processing /tmp/wheels/kotonebot-0.23.0-py3-none-any.whl (from kotonebot[android]==0.23.0->ichikas-auto-assistant)"
+            ),
+            Some("kotonebot".to_string())
+        );
+    }
+
+    #[test]
+    fn parse_processing_line_ignores_other_lines() {
+        assert_eq!(package_from_processing_line("Collecting requests"), None);
+        assert_eq!(
+            package_from_processing_line("Installing collected packages: foo"),
+            None
+        );
+    }
 }

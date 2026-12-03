@@ -233,7 +233,7 @@ fn attach_progress(pip: &mut Pip, ui: &Arc<Ui>) {
         let frac = if total > 0 { done as f32 / total as f32 } else { 0.0 };
         ui2.progress(10.0 + 50.0 * frac);
         match phase {
-            "install" => ui2.status(&i18n::fill(s.installing_pkgs, &[&done.to_string()])),
+            "install" => ui2.status(&i18n::fill(s.installing_pkgs, &[&total.to_string()])),
             "done" => ui2.status(s.install_done),
             _ => ui2.status(&i18n::fill(s.downloading_pkg, &[name, &done.to_string(), &total.to_string()])),
         }
