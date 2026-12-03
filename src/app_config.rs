@@ -9,7 +9,8 @@
 //!   也可写绝对路径。文件不存在时把 embed 版下载解压到该路径的父目录。
 //!   启动器**只认这个路径**，永不使用系统（PATH 上的）Python。
 //! - `install_packages`: 要安装/更新的主程序 pip 包名数组（纯名称，不含版本约束）
-//! - `uninstall_packages`: 安装前统一卸载的旧包名数组（历史包名等，可为空数组）
+//! - `uninstall_packages`: 安装前额外卸载的旧包名数组（历史包名迁移用，可为空数组；
+//!   安装前还会无条件卸载 `install_packages` 中的包）
 //! - `entry_point`: 主程序入口点（`python -m <entry_point>` 的模块路径）
 //! - `launch_command`: 启动主程序命令模板（必填），支持占位符：
 //!   `{python}` 解释器路径、`{entry_point}` 入口点、

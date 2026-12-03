@@ -242,11 +242,21 @@ fn attach_progress(pip: &mut Pip, ui: &Arc<Ui>) {
     pip.on_status = Arc::new(Mutex::new(Some(Box::new(move |s| ui2.status(s)))));
 }
 
-/// 安装前统一卸载 uninstall_packages 中的旧包。失败时记录日志并继续。
+/// 安装前统一卸载：先卸载 uninstall_packages 中的旧包，再卸载 install_packages 中待安装的包。
+/// 两处重复的包名只卸载一次；失败时记录日志并继续。
 fn clean(pip: &mut Pip, ui: &Ui) {
     let s = i18n::strings();
     ui.log(s.uninstalling_existing);
-    for pkg in &app_config::get().uninstall_packages {
+    let cfg = app_config::get();
+    let mut seen = std::collections::HashSet::new();
+    for pkg in cfg
+        .uninstall_packages
+        .iter()
+        .chain(cfg.install_packages.iter())
+    {
+        if !seen.insert(pkg.as_str()) {
+            continue;
+        }
         if let Err(e) = pip.uninstall(pkg) {
             ui.log(&i18n::fill(s.uninstall_fail_continue, &[pkg, &e]));
         }
