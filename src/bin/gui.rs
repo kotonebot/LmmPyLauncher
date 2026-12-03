@@ -164,6 +164,7 @@ fn main() {
                             lmm_launcher::BUSY.store(b, Ordering::Relaxed);
                             w.set_busy(b);
                         }
+                        UiMsg::ExpandDetails => w.set_log_open(true),
                         // 恢复模式 UI 已移除；Versions 消息保留以兼容恢复流程代码
                         UiMsg::Versions(_) => {}
                     }

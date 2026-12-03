@@ -61,6 +61,8 @@ pub enum UiMsg {
     Progress(f32),
     /// 忙碌状态（GUI 用于禁用关闭按钮）
     Busy(bool),
+    /// 自动展开日志详情面板（致命错误日志写入后发送，确保用户立即看到失败原因）
+    ExpandDetails,
     /// 恢复模式 UI 已移除，但恢复流程代码保留，消息通道维持不变
     #[allow(dead_code)]
     Versions(Vec<String>),
@@ -99,6 +101,11 @@ impl Ui {
     /// 更新忙碌状态
     pub fn busy(&self, b: bool) {
         let _ = self.tx.send(UiMsg::Busy(b));
+    }
+
+    /// 请求 GUI 展开日志详情（在错误日志之后调用，保证展开时内容已就位）
+    pub fn expand_details(&self) {
+        let _ = self.tx.send(UiMsg::ExpandDetails);
     }
 
     /// 恢复模式 UI 已移除，恢复流程保留以备后用
@@ -712,6 +719,8 @@ pub fn run_main(ui: Arc<Ui>, args: Args, mode: Mode) -> Result<RunOutcome, Strin
         ui.log(&i18n::fill(s.fatal_error, &[e]));
         // 反馈指引随形态不同：GUI 让用户附窗口截图，CLI 只能附终端输出
         ui.log(&host::get().feedback_hint(s.feedback_hint));
+        // 安装/启动失败时自动展开详情：该消息排在所有日志之后，确保面板展开即可看到完整原因
+        ui.expand_details();
         logging::error(e);
     }
     ui.busy(false);

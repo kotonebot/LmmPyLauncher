@@ -92,8 +92,8 @@ fn main() {
             match msg {
                 UiMsg::Log(line) => eprintln!("{line}"),
                 UiMsg::Status(status) => eprintln!("==> {status}"),
-                // 进度条与忙碌状态只对 GUI 有意义
-                UiMsg::Progress(_) | UiMsg::Busy(_) | UiMsg::Versions(_) => {}
+                // 进度条、忙碌状态与日志详情展开只对 GUI 有意义
+                UiMsg::Progress(_) | UiMsg::Busy(_) | UiMsg::ExpandDetails | UiMsg::Versions(_) => {}
             }
         }
     });
