@@ -104,6 +104,13 @@ pub struct Strings {
     pub not_pkg_file: &'static str,
     /// `{}` = 路径
     pub install_from_pkg: &'static str,
+    /// 本地覆盖安装确认：标题 / 单包正文（`{}` = 包名, `{}` = 版本） / zip 正文（`{}` = 逐行"包名 版本"）
+    pub local_install_title: &'static str,
+    pub local_install_pkg: &'static str,
+    pub local_install_zip: &'static str,
+    /// 用户取消本地安装时的日志 / 退出前告知（避免窗口无声消失）
+    pub local_install_cancelled: &'static str,
+    pub local_install_cancelled_notice: &'static str,
 
     pub upgrading_pip: &'static str,
     pub checking_update: &'static str,
@@ -298,6 +305,11 @@ const ZH: Strings = Strings {
     pkg_not_found: "包文件不存在: {}",
     not_pkg_file: "文件不是 .whl 或 .tar.gz 格式: {}",
     install_from_pkg: "从包文件安装: {}",
+    local_install_title: "本地安装确认",
+    local_install_pkg: "即将本地覆盖安装 {} {}，是否继续？",
+    local_install_zip: "即将本地覆盖安装下列包，是否继续？\n\n{}",
+    local_install_cancelled: "用户取消了本地覆盖安装，启动器退出",
+    local_install_cancelled_notice: "已取消本地覆盖安装，启动器即将退出。",
 
     upgrading_pip: "更新 pip",
     checking_update: "检查主程序更新",
@@ -438,6 +450,11 @@ const EN: Strings = Strings {
     pkg_not_found: "Package file not found: {}",
     not_pkg_file: "Not a .whl or .tar.gz file: {}",
     install_from_pkg: "Installing from package: {}",
+    local_install_title: "Local Install Confirmation",
+    local_install_pkg: "About to locally overwrite-install {} {}. Continue?",
+    local_install_zip: "About to locally overwrite-install the following packages. Continue?\n\n{}",
+    local_install_cancelled: "User cancelled local overwrite installation; launcher exiting",
+    local_install_cancelled_notice: "Local overwrite installation was cancelled. The launcher will exit.",
 
     upgrading_pip: "Upgrading pip",
     checking_update: "Checking for updates",

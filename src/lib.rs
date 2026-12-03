@@ -242,6 +242,52 @@ fn attach_progress(pip: &mut Pip, ui: &Arc<Ui>) {
     pip.on_status = Arc::new(Mutex::new(Some(Box::new(move |s| ui2.status(s)))));
 }
 
+/// 从 wheel / sdist 文件名解析出 (包名, 版本号)。
+///
+/// - wheel：`{name}-{version}(-{build})?-{python}-{abi}-{platform}.whl`，包名与版本取前两段。
+/// - sdist：`{name}-{version}.tar.gz`，版本号以数字开头，取其及其后的所有段。
+///
+/// 解析失败返回 None，调用方据此跳过确认提示而不阻断安装。
+fn parse_pkg_file_name(file_name: &str) -> Option<(String, String)> {
+    let lower = file_name.to_ascii_lowercase();
+    if lower.ends_with(".whl") {
+        let stem = &file_name[..file_name.len() - 4];
+        let mut parts = stem.split('-');
+        let name = parts.next()?;
+        let version = parts.next()?;
+        if name.is_empty()
+            || version.is_empty()
+            || !version.as_bytes()[0].is_ascii_digit()
+        {
+            return None;
+        }
+        return Some((name.to_string(), version.to_string()));
+    }
+    if lower.ends_with(".tar.gz") {
+        let stem = &file_name[..file_name.len() - 7];
+        let parts: Vec<&str> = stem.split('-').collect();
+        let pos = parts
+            .iter()
+            .position(|p| p.as_bytes().first().is_some_and(|c| c.is_ascii_digit()))?;
+        if pos == 0 {
+            return None;
+        }
+        return Some((parts[..pos].join("-"), parts[pos..].join("-")));
+    }
+    None
+}
+
+/// 本地覆盖安装前的确认。用户拒绝时告知并退出，不执行后续卸载/安装。
+fn confirm_local_install(text: &str) {
+    let s = i18n::strings();
+    if host::get().confirm(text, s.local_install_title) {
+        return;
+    }
+    logging::info(s.local_install_cancelled);
+    host::get().notify(s.local_install_cancelled_notice, s.local_install_title);
+    std::process::exit(0);
+}
+
 /// 安装前统一卸载：先卸载 uninstall_packages 中的旧包，再卸载 install_packages 中待安装的包。
 /// 两处重复的包名只卸载一次；失败时记录日志并继续。
 fn clean(pip: &mut Pip, ui: &Ui) {
@@ -279,10 +325,23 @@ fn install_from_zip(pip: &mut Pip, ui: &Ui, zip_path: &Path) -> Result<(), Strin
         return Err(i18n::fill(s.zip_not_found, &[&zip_path.display().to_string()]));
     }
     ui.log(&i18n::fill(s.install_from_zip, &[&zip_path.display().to_string()]));
-    let temp_dir = tempfile::tempdir().map_err(|e| i18n::fill(s.temp_dir_fail, &[&e.to_string()]))?;
-    ui.log(s.extracting_zip);
     let file = std::fs::File::open(zip_path).map_err(|e| i18n::fill(s.open_zip_fail, &[&e.to_string()]))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| i18n::fill(s.invalid_zip, &[&e.to_string()]))?;
+    let mut summaries: Vec<String> = Vec::new();
+    for i in 0..archive.len() {
+        let entry = archive.by_index(i).map_err(|e| i18n::fill(s.read_zip_fail, &[&e.to_string()]))?;
+        let Some(name) = entry.enclosed_name() else { continue };
+        let Some(file_name) = name.file_name().and_then(|n| n.to_str()) else { continue };
+        if let Some((pkg, ver)) = parse_pkg_file_name(file_name) {
+            summaries.push(format!("{pkg} {ver}"));
+        }
+    }
+    if !summaries.is_empty() {
+        confirm_local_install(&i18n::fill(s.local_install_zip, &[&summaries.join("\n")]));
+    }
+
+    let temp_dir = tempfile::tempdir().map_err(|e| i18n::fill(s.temp_dir_fail, &[&e.to_string()]))?;
+    ui.log(s.extracting_zip);
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| i18n::fill(s.read_zip_fail, &[&e.to_string()]))?;
         let Some(name) = entry.enclosed_name() else { continue };
@@ -313,6 +372,11 @@ fn install_from_package(pip: &mut Pip, ui: &Ui, path: &Path) -> Result<(), Strin
     let lower = path.to_string_lossy().to_ascii_lowercase();
     if !(lower.ends_with(".whl") || lower.ends_with(".tar.gz")) {
         return Err(i18n::fill(s.not_pkg_file, &[&path.display().to_string()]));
+    }
+    if let Some(file_name) = path.file_name().and_then(|n| n.to_str()) {
+        if let Some((pkg, ver)) = parse_pkg_file_name(file_name) {
+            confirm_local_install(&i18n::fill(s.local_install_pkg, &[&pkg, &ver]));
+        }
     }
     clean(pip, ui);
     ui.log(&i18n::fill(s.install_from_pkg, &[&path.display().to_string()]));
@@ -793,4 +857,45 @@ pub fn chdir_to_exe() -> Result<(), String> {
         .parent()
         .ok_or_else(|| "无法获取程序所在目录".to_string())?;
     std::env::set_current_dir(dir).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_pkg_file_name;
+
+    #[test]
+    fn parse_wheel_name_and_version() {
+        assert_eq!(
+            parse_pkg_file_name("ichikas_auto_assistant-26.11.4-py3-none-any.whl"),
+            Some(("ichikas_auto_assistant".to_string(), "26.11.4".to_string()))
+        );
+        assert_eq!(
+            parse_pkg_file_name("kotonebot-0.23.0-py3-none-any.whl"),
+            Some(("kotonebot".to_string(), "0.23.0".to_string()))
+        );
+        // 带 build tag 的 wheel：版本仍取第二段
+        assert_eq!(
+            parse_pkg_file_name("foo_bar-1.2.3-1-py3-none-win_amd64.whl"),
+            Some(("foo_bar".to_string(), "1.2.3".to_string()))
+        );
+    }
+
+    #[test]
+    fn parse_sdist_name_and_version() {
+        assert_eq!(
+            parse_pkg_file_name("ichikas-auto-assistant-26.11.4.tar.gz"),
+            Some(("ichikas-auto-assistant".to_string(), "26.11.4".to_string()))
+        );
+        assert_eq!(
+            parse_pkg_file_name("kotonebot-0.23.0.tar.gz"),
+            Some(("kotonebot".to_string(), "0.23.0".to_string()))
+        );
+    }
+
+    #[test]
+    fn parse_invalid_names() {
+        assert_eq!(parse_pkg_file_name("readme.txt"), None);
+        assert_eq!(parse_pkg_file_name("no_version-py3-none-any.whl"), None);
+        assert_eq!(parse_pkg_file_name("foo.tar.gz"), None);
+    }
 }
